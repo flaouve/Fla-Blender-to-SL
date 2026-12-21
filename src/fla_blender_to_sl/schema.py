@@ -24,7 +24,7 @@ class BlockType(IntEnum):
 
 
 class PrimitiveType(IntEnum):
-    """Unity PrimitiveType enum values."""
+    """Fla-SL-CustomObjects / MapEditorReborn 15.0 PrimitiveToyType enum values."""
 
     SPHERE = 0
     CAPSULE = 1
@@ -32,6 +32,11 @@ class PrimitiveType(IntEnum):
     CUBE = 3
     PLANE = 4
     QUAD = 5
+    CONE = 6
+    TRIANGLE = 7
+    TRIANGLE_SOLID = 8
+    TRIANGLE90 = 9
+    TRIANGLE90_SOLID = 10
 
 
 class PrimitiveFlags(IntFlag):
