@@ -69,17 +69,17 @@ class FLASL_OT_export_schematic(bpy.types.Operator, ExportHelper):
 
         payload = result.schematic.to_dict()
         report = validate_schematic(payload)
+        if not report.valid:
+            self.report({"ERROR"}, f"Validation failed (file not written): {'; '.join(report.errors)}")
+            return {"CANCELLED"}
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(result.schematic.to_json(indent=2), encoding="utf-8")
 
-        if not report.valid:
-            self.report({"WARNING"}, f"Exported with validation issues: {'; '.join(report.errors)}")
-        else:
-            self.report(
-                {"INFO"},
-                f"Exported {report.block_count} blocks ({report.primitive_count} primitives) to {out_path}",
-            )
+        self.report(
+            {"INFO"},
+            f"Exported {report.block_count} blocks ({report.primitive_count} primitives) to {out_path}",
+        )
         return {"FINISHED"}
 
 
@@ -138,6 +138,13 @@ class FLASL_OT_export_hybrid_handoff(bpy.types.Operator):
                 f"Output already exists in {out_dir}. Enable 'Overwrite Existing' in the export sidebar to overwrite.",
             )
             return {"CANCELLED"}
+
+        payload = result.schematic.to_dict()
+        report = validate_schematic(payload)
+        if not report.valid:
+            self.report({"ERROR"}, f"Validation failed (files not written): {'; '.join(report.errors)}")
+            return {"CANCELLED"}
+
         json_path.write_text(result.schematic.to_json(indent=2), encoding="utf-8")
 
         nodes_by_id = {n.id: n for n in graph.nodes}
