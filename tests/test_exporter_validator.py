@@ -68,3 +68,161 @@ def test_exporter_sanitizes_names_and_clamps_zero_scale():
     ids = [b["ObjectId"] for b in res.schematic.to_dict()["Blocks"]]
     assert len(set(ids)) == 2
     assert all(b["Scale"]["y"] >= 0.002 for b in res.schematic.to_dict()["Blocks"])
+
+
+def _base_primitive_doc(properties: dict) -> dict:
+    return {
+        "RootObjectId": 1000,
+        "Blocks": [
+            {
+                "Name": "Prim",
+                "ObjectId": 1001,
+                "ParentId": 1000,
+                "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Scale": {"x": 1.0, "y": 1.0, "z": 1.0},
+                "BlockType": 1,
+                "Properties": properties,
+            }
+        ],
+    }
+
+
+def test_validator_accepts_all_mer15_primitive_types():
+    for ptype in range(0, 11):
+        doc = _base_primitive_doc(
+            {"PrimitiveType": ptype, "Color": "FFFFFFFF", "PrimitiveFlags": 3, "Static": False}
+        )
+        report = validate_schematic(doc)
+        assert report.valid, f"Expected PrimitiveType={ptype} to be valid, got {report.errors}"
+
+
+def test_validator_rejects_invalid_primitive_type():
+    for bad in (-1, 11, True, "3", None):
+        doc = _base_primitive_doc(
+            {"PrimitiveType": bad, "Color": "FFFFFFFF", "PrimitiveFlags": 3, "Static": False}
+        )
+        report = validate_schematic(doc)
+        assert not report.valid, f"Expected PrimitiveType={bad!r} to fail"
+        assert any("PrimitiveType" in e for e in report.errors)
+
+
+def test_validator_rejects_invalid_primitive_flags():
+    for bad in (-1, 4, True, "3"):
+        doc = _base_primitive_doc(
+            {"PrimitiveType": 3, "Color": "FFFFFFFF", "PrimitiveFlags": bad, "Static": False}
+        )
+        report = validate_schematic(doc)
+        assert not report.valid, f"Expected PrimitiveFlags={bad!r} to fail"
+        assert any("PrimitiveFlags" in e for e in report.errors)
+
+
+def test_validator_rejects_non_bool_static():
+    for bad in ("true", 1, 0):
+        doc = _base_primitive_doc(
+            {"PrimitiveType": 3, "Color": "FFFFFFFF", "PrimitiveFlags": 3, "Static": bad}
+        )
+        report = validate_schematic(doc)
+        assert not report.valid, f"Expected Static={bad!r} to fail"
+        assert any("Static" in e for e in report.errors)
+
+
+def test_validator_checks_text_block_display_size_and_text():
+    bad_display_size_z = {
+        "RootObjectId": 1000,
+        "Blocks": [
+            {
+                "Name": "Sign",
+                "ObjectId": 1001,
+                "ParentId": 1000,
+                "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Scale": {"x": 0.03, "y": 0.03, "z": 0.03},
+                "BlockType": 8,
+                "Properties": {
+                    "Text": "Hello",
+                    "DisplaySize": {"x": 20.0, "y": 5.0, "z": 0.0},
+                    "Static": False,
+                },
+            }
+        ],
+    }
+    report = validate_schematic(bad_display_size_z)
+    assert not report.valid
+    assert any("DisplaySize" in e for e in report.errors)
+
+    missing_text = {
+        "RootObjectId": 1000,
+        "Blocks": [
+            {
+                "Name": "Sign",
+                "ObjectId": 1001,
+                "ParentId": 1000,
+                "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Scale": {"x": 0.03, "y": 0.03, "z": 0.03},
+                "BlockType": 8,
+                "Properties": {
+                    "DisplaySize": {"x": 20.0, "y": 5.0},
+                    "Static": False,
+                },
+            }
+        ],
+    }
+    report_missing = validate_schematic(missing_text)
+    assert not report_missing.valid
+    assert any("Text" in e for e in report_missing.errors)
+
+    bad_display_size_xy = {
+        "RootObjectId": 1000,
+        "Blocks": [
+            {
+                "Name": "Sign",
+                "ObjectId": 1001,
+                "ParentId": 1000,
+                "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "Scale": {"x": 0.03, "y": 0.03, "z": 0.03},
+                "BlockType": 8,
+                "Properties": {
+                    "Text": "Hello",
+                    "DisplaySize": {"x": True, "y": "5"},
+                    "Static": False,
+                },
+            }
+        ],
+    }
+    report_xy = validate_schematic(bad_display_size_xy)
+    assert not report_xy.valid
+    assert any("DisplaySize.x" in e for e in report_xy.errors)
+    assert any("DisplaySize.y" in e for e in report_xy.errors)
+
+
+def test_validator_requires_color_on_primitive_block():
+    doc = _base_primitive_doc({"PrimitiveType": 3, "PrimitiveFlags": 3, "Static": False})
+    report = validate_schematic(doc)
+    assert not report.valid
+    assert any("Color" in e for e in report.errors)
+
+
+def test_validator_rejects_bool_block_type():
+    for bad_bool in (True, False):
+        doc = {
+            "RootObjectId": 1000,
+            "Blocks": [
+                {
+                    "Name": "BoolPrim",
+                    "ObjectId": 1001,
+                    "ParentId": 1000,
+                    "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                    "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+                    "Scale": {"x": 2.0, "y": 2.0, "z": 2.0},
+                    "BlockType": bad_bool,
+                    "Properties": {"PrimitiveType": 3, "Color": "FFFFFFFF", "PrimitiveFlags": 3},
+                }
+            ],
+        }
+        report = validate_schematic(doc)
+        assert not report.valid
+        assert any("BlockType" in e for e in report.errors)
+        assert not any("Empty Block" in e for e in report.errors)

@@ -1,4 +1,5 @@
 import json
+from fla_blender_to_sl.handoff_instructions import build_ai_instructions_md
 from fla_blender_to_sl.schema import (
     BlockType,
     LightType,
@@ -87,3 +88,17 @@ def test_text_block_formats_tmp_tags_and_omits_z_in_display_size():
     assert props["Text"] == "<align=center><color=#FFFFFFFF><size=14.0>SITE-83</size></color></align>"
     assert props["DisplaySize"] == {"x": 20.0, "y": 5.0}
     assert "z" not in props["DisplaySize"]
+
+
+def test_primitive_type_includes_mer15_primitives():
+    assert PrimitiveType.CONE == 6
+    assert PrimitiveType.TRIANGLE == 7
+    assert PrimitiveType.TRIANGLE_SOLID == 8
+    assert PrimitiveType.TRIANGLE90 == 9
+    assert PrimitiveType.TRIANGLE90_SOLID == 10
+
+
+def test_ai_instructions_documents_mer15_primitives():
+    md = build_ai_instructions_md("Scene.json", 1)
+    for token in ("`6` (`Cone`)", "`7` (`Triangle`)", "`8` (`TriangleSolid`)", "`9` (`Triangle90`)", "`10` (`Triangle90Solid`)"):
+        assert token in md

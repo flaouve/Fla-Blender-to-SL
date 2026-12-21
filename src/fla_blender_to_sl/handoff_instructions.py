@@ -23,7 +23,7 @@ Reconstruct each complex entry in `handoff_manifest.json` using clean, low-poly 
      - `RootObjectId`: `1000`, child `ObjectId`s starting at `1001`, `ParentId`: `1000`.
      - Coordinate system: **Unity Left-Handed Y-Up** (`1.0` unit = `1 meter`), local to the placeholder origin.
      - `BlockType`: `0` (`Empty`), `1` (`Primitive`), `2` (`Light`), `8` (`Text`).
-     - `PrimitiveType`: `0` (`Sphere`), `1` (`Capsule`, height `2.0`), `2` (`Cylinder`, height `2.0`), `3` (`Cube`), `4` (`Plane`), `5` (`Quad`).
+     - `PrimitiveType`: `0` (`Sphere`), `1` (`Capsule`, height `2.0`), `2` (`Cylinder`, height `2.0`), `3` (`Cube`), `4` (`Plane`), `5` (`Quad`), `6` (`Cone`), `7` (`Triangle`), `8` (`TriangleSolid`), `9` (`Triangle90`), `10` (`Triangle90Solid`).
      - `PrimitiveFlags`: `3` (`Collidable | Visible`) for main structure, `2` (`Visible` only) for surface trim/details/logos.
      - `Color`: `"RRGGBBAA"` hex (no `#`) or HDR `"R:G:B:A"` (255-scaled floats).
      - `Scale`: never `0` or negative on any axis (minimum `0.002`). For `Cylinder`/`Capsule`, `Scale.y = height / 2.0`.
