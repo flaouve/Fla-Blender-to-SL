@@ -226,3 +226,23 @@ def test_validator_rejects_bool_block_type():
         assert not report.valid
         assert any("BlockType" in e for e in report.errors)
         assert not any("Empty Block" in e for e in report.errors)
+
+
+def test_exporter_decompose_divides_cylinder_height_by_two():
+    cyl = trimesh.creation.cylinder(radius=0.5, height=4.0, sections=24)
+    sphere = trimesh.creation.uv_sphere(radius=0.5, count=[16, 16])
+    sphere.apply_translation((3.0, 0.0, 0.0))
+    combined = trimesh.util.concatenate([cyl, sphere])
+
+    graph = SceneGraph(
+        name="MixedDecompose",
+        nodes=[
+            SceneNode("m1", "Props", NodeKind.MESH, None, np.eye(4), mesh=MeshData(combined.vertices, combined.faces, _mat())),
+        ],
+    )
+    res = export_scene(graph, ExportConfig(complex_mode=ComplexMode.DECOMPOSE, max_primitives_per_complex=8))
+    blocks = res.schematic.to_dict()["Blocks"]
+    cyl_blocks = [b for b in blocks if b.get("BlockType") == 1 and b["Properties"]["PrimitiveType"] == 2]
+    assert len(cyl_blocks) == 1
+    # Blender cylinder height 4.0 -> Unity Cylinder Scale.y = 4.0 / 2.0 = 2.0
+    assert np.isclose(cyl_blocks[0]["Scale"]["y"], 2.0, atol=0.05)

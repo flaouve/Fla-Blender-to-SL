@@ -63,3 +63,67 @@ def test_textured_cube_auto_classifies_as_complex():
     res = classify_mesh(MeshData(box.vertices, box.faces, _mat(), face_uvs=face_uvs, texture_srgb=tex))
     assert res.is_complex
     assert res.primitive_type is None
+
+
+def test_classify_cone():
+    cone = trimesh.creation.cone(radius=1.0, height=3.0, sections=32)
+    res = classify_mesh(MeshData(cone.vertices, cone.faces, _mat()))
+    assert not res.is_complex
+    assert res.primitive_type == PrimitiveType.CONE
+    # Blender (2, 2, 3) -> Unity (2, 3, 2)
+    assert np.allclose(res.unity_scale, (2.0, 3.0, 2.0), atol=1e-2)
+
+
+def test_classify_capsule_divides_height_by_two():
+    capsule = trimesh.creation.capsule(height=2.0, radius=0.5, count=[16, 16])
+    # Total height in Blender Z = cylinder (2.0) + 2*radius (1.0) = 3.0
+    res = classify_mesh(MeshData(capsule.vertices, capsule.faces, _mat()))
+    assert not res.is_complex
+    assert res.primitive_type == PrimitiveType.CAPSULE
+    assert np.allclose(res.unity_scale, (1.0, 1.5, 1.0), atol=0.05)
+
+
+def test_classify_planar_triangle_and_right_triangle():
+    equi = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [1.0, np.sqrt(3.0), 0.0],
+        ],
+        dtype=float,
+    )
+    faces = np.array([[0, 1, 2]], dtype=int)
+    res_equi = classify_mesh(MeshData(equi, faces, _mat()))
+    assert not res_equi.is_complex
+    assert res_equi.primitive_type == PrimitiveType.TRIANGLE_SOLID
+
+    right = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+        ],
+        dtype=float,
+    )
+    res_right = classify_mesh(MeshData(right, faces, _mat()))
+    assert not res_right.is_complex
+    assert res_right.primitive_type == PrimitiveType.TRIANGLE90_SOLID
+
+
+def test_overrides_for_new_shapes():
+    box = trimesh.creation.box(extents=(1.0, 1.0, 2.0))
+    mesh = MeshData(box.vertices, box.faces, _mat())
+    expected = {
+        ExportOverride.FORCE_CONE: PrimitiveType.CONE,
+        ExportOverride.FORCE_CAPSULE: PrimitiveType.CAPSULE,
+        ExportOverride.FORCE_QUAD: PrimitiveType.QUAD,
+        ExportOverride.FORCE_PLANE: PrimitiveType.PLANE,
+        ExportOverride.FORCE_TRIANGLE: PrimitiveType.TRIANGLE,
+        ExportOverride.FORCE_TRIANGLE_SOLID: PrimitiveType.TRIANGLE_SOLID,
+        ExportOverride.FORCE_TRIANGLE90: PrimitiveType.TRIANGLE90,
+        ExportOverride.FORCE_TRIANGLE90_SOLID: PrimitiveType.TRIANGLE90_SOLID,
+    }
+    for override, expected_type in expected.items():
+        res = classify_mesh(mesh, override=override)
+        assert not res.is_complex
+        assert res.primitive_type == expected_type

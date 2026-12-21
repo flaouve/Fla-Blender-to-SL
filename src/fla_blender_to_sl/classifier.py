@@ -23,6 +23,32 @@ class ClassificationResult:
     is_complex: bool
 
 
+_OVERRIDE_TO_PRIMITIVE: dict[ExportOverride, tuple[PrimitiveType, float]] = {
+    ExportOverride.FORCE_CUBE: (PrimitiveType.CUBE, 1.0),
+    ExportOverride.FORCE_CYLINDER: (PrimitiveType.CYLINDER, 2.0),
+    ExportOverride.FORCE_SPHERE: (PrimitiveType.SPHERE, 1.0),
+    ExportOverride.FORCE_CAPSULE: (PrimitiveType.CAPSULE, 2.0),
+    ExportOverride.FORCE_CONE: (PrimitiveType.CONE, 1.0),
+    ExportOverride.FORCE_PLANE: (PrimitiveType.PLANE, 1.0),
+    ExportOverride.FORCE_QUAD: (PrimitiveType.QUAD, 1.0),
+    ExportOverride.FORCE_TRIANGLE: (PrimitiveType.TRIANGLE, 1.0),
+    ExportOverride.FORCE_TRIANGLE_SOLID: (PrimitiveType.TRIANGLE_SOLID, 1.0),
+    ExportOverride.FORCE_TRIANGLE90: (PrimitiveType.TRIANGLE90, 1.0),
+    ExportOverride.FORCE_TRIANGLE90_SOLID: (PrimitiveType.TRIANGLE90_SOLID, 1.0),
+}
+
+
+def _is_right_triangle(points: np.ndarray, tol: float = 0.08) -> bool:
+    """Return True if any interior angle of the 3-vertex triangle is close to 90 degrees."""
+    p0, p1, p2 = points[0], points[1], points[2]
+    edges = ((p1 - p0, p2 - p0), (p0 - p1, p2 - p1), (p0 - p2, p1 - p2))
+    for a, b in edges:
+        na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+        if na > 1e-8 and nb > 1e-8 and abs(float(np.dot(a, b)) / (na * nb)) < tol:
+            return True
+    return False
+
+
 def _clamp_unity_scale(dx: float, dy: float, dz: float, *, height_divisor: float = 1.0) -> tuple[float, float, float]:
     """Map Blender extents (dx, dy, dz) to Unity scale (dx, dz / height_divisor, dy) >= MIN_SCALE."""
     return (
@@ -69,27 +95,12 @@ def classify_mesh(
             confidence=0.0,
             is_complex=True,
         )
-    if override == ExportOverride.FORCE_CUBE:
+    if override in _OVERRIDE_TO_PRIMITIVE:
+        prim_type, h_div = _OVERRIDE_TO_PRIMITIVE[override]
         return ClassificationResult(
-            primitive_type=PrimitiveType.CUBE,
+            primitive_type=prim_type,
             local_center_blender=local_center_blender,
-            unity_scale=default_unity_scale,
-            confidence=1.0,
-            is_complex=False,
-        )
-    if override == ExportOverride.FORCE_CYLINDER:
-        return ClassificationResult(
-            primitive_type=PrimitiveType.CYLINDER,
-            local_center_blender=local_center_blender,
-            unity_scale=_clamp_unity_scale(dx, dy, dz, height_divisor=2.0),
-            confidence=1.0,
-            is_complex=False,
-        )
-    if override == ExportOverride.FORCE_SPHERE:
-        return ClassificationResult(
-            primitive_type=PrimitiveType.SPHERE,
-            local_center_blender=local_center_blender,
-            unity_scale=default_unity_scale,
+            unity_scale=_clamp_unity_scale(dx, dy, dz, height_divisor=h_div),
             confidence=1.0,
             is_complex=False,
         )
@@ -110,10 +121,23 @@ def classify_mesh(
             is_complex=True,
         )
 
-    # Check planar Quad (one axis extent < 1e-4 and 4-8 unique planar vertices)
+    # Check planar Triangle (3 unique vertices) and Quad (4-8 unique planar vertices)
     thin_axes = int(np.sum(extents < 1e-4))
     if thin_axes == 1:
         unique_verts = np.unique(np.round(pts, decimals=5), axis=0)
+        if len(unique_verts) == 3:
+            tri_type = (
+                PrimitiveType.TRIANGLE90_SOLID
+                if _is_right_triangle(unique_verts)
+                else PrimitiveType.TRIANGLE_SOLID
+            )
+            return ClassificationResult(
+                primitive_type=tri_type,
+                local_center_blender=local_center_blender,
+                unity_scale=default_unity_scale,
+                confidence=0.95,
+                is_complex=False,
+            )
         if 4 <= len(unique_verts) <= 8:
             return ClassificationResult(
                 primitive_type=PrimitiveType.QUAD,
@@ -194,6 +218,56 @@ def classify_mesh(
                     confidence=min(1.0, vol_ratio_cyl),
                     is_complex=False,
                 )
+
+    # 4. Cone check (Z-aligned in Blender -> Y-aligned in Unity)
+    if len(vertices) >= 12:
+        r_xy = np.sqrt((pts[:, 0] / half[0]) ** 2 + (pts[:, 1] / half[1]) ** 2)
+        expected_cone_vol = (1.0 / 3.0) * math.pi * half[0] * half[1] * dz
+        vol_ratio_cone = mesh_vol / expected_cone_vol if expected_cone_vol > 0.0 else 0.0
+        if 0.85 <= vol_ratio_cone <= 1.08:
+            z_min, z_max = float(pts[:, 2].min()), float(pts[:, 2].max())
+            for apex_at_top in (True, False):
+                if apex_at_top:
+                    t = (pts[:, 2] - z_min) / dz
+                else:
+                    t = (z_max - pts[:, 2]) / dz
+                # Exclude center vertex of the flat base cap (t ~ 0 and r_xy < 0.25)
+                surface_mask = ~((t < 0.02) & (r_xy < 0.25))
+                if not np.any(surface_mask):
+                    continue
+                expected_r = np.clip(1.0 - t[surface_mask], 0.0, 1.0)
+                residual = np.abs(r_xy[surface_mask] - expected_r)
+                if float(residual.mean()) < 0.04 and float(residual.max()) < 0.12:
+                    return ClassificationResult(
+                        primitive_type=PrimitiveType.CONE,
+                        local_center_blender=local_center_blender,
+                        unity_scale=default_unity_scale,
+                        confidence=max(0.0, min(1.0, 1.0 - float(residual.mean()))),
+                        is_complex=False,
+                    )
+
+    # 5. Capsule check (Z-aligned elongated pill -> Unity Capsule, height divided by 2.0)
+    if len(vertices) >= 12 and dz > max(dx, dy) * 1.15:
+        radius = 0.5 * (half[0] + half[1])
+        cyl_ratio = abs(half[0] - half[1]) / max(radius, 1e-8)
+        h_cyl = max(0.0, dz - 2.0 * radius)
+        if cyl_ratio < 0.06 and h_cyl > 0.0:
+            expected_cap_vol = (math.pi * radius * radius * h_cyl) + ((4.0 / 3.0) * math.pi * (radius ** 3))
+            vol_ratio_cap = mesh_vol / expected_cap_vol if expected_cap_vol > 0.0 else 0.0
+            if 0.88 <= vol_ratio_cap <= 1.06:
+                z_abs = np.abs(pts[:, 2])
+                dz_cap = np.maximum(0.0, z_abs - 0.5 * h_cyl)
+                expected_r = np.sqrt(np.maximum(0.0, 1.0 - (dz_cap / radius) ** 2))
+                r_raw = np.sqrt(pts[:, 0] ** 2 + pts[:, 1] ** 2) / radius
+                residual = np.abs(r_raw - expected_r)
+                if float(residual.mean()) < 0.04 and float(residual.max()) < 0.12:
+                    return ClassificationResult(
+                        primitive_type=PrimitiveType.CAPSULE,
+                        local_center_blender=local_center_blender,
+                        unity_scale=_clamp_unity_scale(dx, dy, dz, height_divisor=2.0),
+                        confidence=max(0.0, min(1.0, 1.0 - float(residual.mean()))),
+                        is_complex=False,
+                    )
 
     return ClassificationResult(
         primitive_type=None,
