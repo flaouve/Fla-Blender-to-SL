@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from fla_blender_to_sl.ir import MeshData
+from fla_blender_to_sl.classifier import classify_mesh
+from fla_blender_to_sl.ir import MaterialInfo, MeshData
 from fla_blender_to_sl.schema import PrimitiveType
 from fla_blender_to_sl.transforms import MIN_SCALE
 
@@ -105,12 +106,69 @@ def _make_cluster(vertices: np.ndarray, faces: np.ndarray) -> _Cluster:
     )
 
 
+def _fit_cluster_primitive(cluster: _Cluster) -> DecomposedPart:
+    """Classify a cluster into the best-matching primitive (reusing classify_mesh) with Z as height axis."""
+    if len(cluster.faces) == 0:
+        return DecomposedPart(
+            primitive_type=PrimitiveType.CUBE,
+            center_blender=cluster.center,
+            rotation_blender_3x3=cluster.axes,
+            extents_blender=cluster.extents,
+        )
+
+    unique_idx, inv = np.unique(cluster.faces.reshape(-1), return_inverse=True)
+    local_verts = cluster.vertices[unique_idx]
+    local_faces = inv.reshape(cluster.faces.shape)
+    dummy_mat = MaterialInfo(name="Cluster", base_color_linear=(1.0, 1.0, 1.0, 1.0))
+
+    # Try cyclic axis permutations so the shape's height axis (e.g. cylinder/cone/capsule) can align to local Z.
+    # Also try world identity axes first so axis-aligned shapes keep clean (0, 0, 0) rotations.
+    candidate_frames: list[np.ndarray] = [
+        np.eye(3, dtype=float),
+        cluster.axes,
+        cluster.axes[:, [1, 2, 0]],
+        cluster.axes[:, [2, 0, 1]],
+    ]
+    best_part: DecomposedPart | None = None
+    best_confidence = -1.0
+
+    for raw_frame in candidate_frames:
+        frame = raw_frame.copy()
+        if np.linalg.det(frame) < 0.0:
+            frame[:, 0] *= -1.0
+        pts_local = (local_verts - cluster.center) @ frame
+        res = classify_mesh(MeshData(pts_local, local_faces, dummy_mat))
+        if not res.is_complex and res.primitive_type is not None and res.confidence > best_confidence:
+            p_min = pts_local.min(axis=0)
+            p_max = pts_local.max(axis=0)
+            extents = np.maximum(p_max - p_min, MIN_SCALE)
+            center_local = 0.5 * (p_min + p_max)
+            center_world = cluster.center + frame @ center_local
+            best_part = DecomposedPart(
+                primitive_type=res.primitive_type,
+                center_blender=center_world,
+                rotation_blender_3x3=frame,
+                extents_blender=extents,
+            )
+            best_confidence = res.confidence
+
+    if best_part is not None:
+        return best_part
+
+    return DecomposedPart(
+        primitive_type=PrimitiveType.CUBE,
+        center_blender=cluster.center,
+        rotation_blender_3x3=cluster.axes,
+        extents_blender=cluster.extents,
+    )
+
+
 def decompose_complex_mesh(
     mesh: MeshData,
     max_primitives: int = 16,
     min_improvement: float = 0.08,
 ) -> list[DecomposedPart]:
-    """Approximate a complex mesh with 1..max_primitives oriented bounding boxes (CUBE)."""
+    """Approximate a complex mesh with 1..max_primitives oriented primitive shapes."""
     budget = max(1, int(max_primitives))
     vertices = np.asarray(mesh.vertices, dtype=float)
     faces = np.asarray(mesh.faces, dtype=int)
@@ -167,12 +225,4 @@ def decompose_complex_mesh(
         else:
             parent.splittable = False
 
-    return [
-        DecomposedPart(
-            primitive_type=PrimitiveType.CUBE,
-            center_blender=c.center,
-            rotation_blender_3x3=c.axes,
-            extents_blender=c.extents,
-        )
-        for c in clusters
-    ]
+    return [_fit_cluster_primitive(c) for c in clusters]

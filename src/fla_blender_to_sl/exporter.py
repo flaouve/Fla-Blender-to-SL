@@ -347,7 +347,16 @@ def export_scene(graph: SceneGraph, config: ExportConfig = ExportConfig()) -> Ex
                     part_mat_b = _make_rigid_matrix(part.center_blender, part.rotation_blender_3x3)
                     part_pos_u, part_rot_u, _ = blender_matrix_to_unity_trs(part_mat_b)
                     ex, ey, ez = part.extents_blender
-                    part_scale_u = Vec3(max(float(ex), MIN_SCALE), max(float(ez), MIN_SCALE), max(float(ey), MIN_SCALE))
+                    height_divisor = (
+                        2.0
+                        if part.primitive_type in (PrimitiveType.CYLINDER, PrimitiveType.CAPSULE)
+                        else 1.0
+                    )
+                    part_scale_u = Vec3(
+                        max(float(ex), MIN_SCALE),
+                        max(float(ez) / height_divisor, MIN_SCALE),
+                        max(float(ey), MIN_SCALE),
+                    )
                     blocks.append(
                         make_primitive_block(
                             name=f"{node.name}_Part_{part_idx:02d}",
