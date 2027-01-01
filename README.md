@@ -1,12 +1,12 @@
 # Fla-Blender-to-SL
 
-Hybrid Blender 4.2+ add-on, CLI, and AI-assisted reconstruction pipeline for exporting 3D scenes and meshes to **SCP:SL** (`Fla-SL-CustomObjects` / `FlaProjectMER`) `.json` schematics.
+Hybrid Blender 4.2+ add-on, CLI, and AI-assisted reconstruction pipeline for exporting 3D scenes and meshes to **SCP:SL** (`Fla-SL-CustomObjects` / `FlaMapEditorReborn`) `.json` schematics.
 
 ## Overview
 
 `Fla-Blender-to-SL` bridges Blender / standard 3D mesh formats (`.obj`, `.glb`, `.gltf`) with SCP:SL schematic files:
 
-- **Deterministic 1:1 Export**: Converts native Blender primitives (cubes, spheres, cylinders), lights, text objects, and empties directly into `Fla-SL-CustomObjects` / `FlaProjectMER` schematic blocks while preserving hierarchy and transforms.
+- **Deterministic 1:1 Export**: Converts native Blender primitives (cubes, spheres, cylinders), lights, text objects, and empties directly into `Fla-SL-CustomObjects` / `FlaMapEditorReborn` schematic blocks while preserving hierarchy and transforms.
 - **Hybrid AI Handoff**: Complex meshes that cannot be represented by a single primitive can be either decomposed automatically into fallback primitives (`decompose`) or exported as placeholder empties alongside multi-angle reference renders and a `handoff_manifest.json` (`ai_handoff`) for AI-assisted primitive reconstruction (`blender-to-sl` skill), then merged back into the base schematic.
 - **Blender 4.2+ Extension & Standalone CLI**: Use directly inside Blender's 3D Viewport N-panel or from the command line via `fla-blender-to-sl`.
 
@@ -51,7 +51,7 @@ In the 3D Viewport, press `N` to open the sidebar and select the **SCP:SL** tab 
   - `AI Handoff` — Emit a placeholder empty for AI reconstruction.
 
 ### Export Operators
-- **Export to ProjectMER (.json)**: Exports the scene (or selected objects) directly to a `.json` schematic, decomposing complex meshes into fallback primitives. In the export file browser sidebar, enable **Overwrite Existing** to overwrite an existing `.json` file at the target path (disabled by default to prevent accidental overwrites).
+- **Export to FlaMapEditorReborn (.json)**: Exports the scene (or selected objects) directly to a `.json` schematic, decomposing complex meshes into fallback primitives. In the export file browser sidebar, enable **Overwrite Existing** to overwrite an existing `.json` file at the target path (disabled by default to prevent accidental overwrites).
 - **Export Hybrid Handoff**: Exports the base `.json` schematic along with `handoff_manifest.json` and multi-angle reference renders (`handoff_renders/`) for complex meshes. Also supports **Overwrite Existing** in the export sidebar.
 
 ## CLI Usage

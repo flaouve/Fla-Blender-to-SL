@@ -23,10 +23,10 @@ def _collect_export_objects(context: bpy.types.Context, selected_only: bool) -> 
 
 
 class FLASL_OT_export_schematic(bpy.types.Operator, ExportHelper):
-    """Export Blender scene directly to a Fla-SL-CustomObjects / ProjectMER .json schematic."""
+    """Export Blender scene directly to a Fla-SL-CustomObjects / FlaMapEditorReborn .json schematic."""
 
     bl_idname = "flasl.export_schematic"
-    bl_label = "Export to ProjectMER (.json)"
+    bl_label = "Export to FlaMapEditorReborn (.json)"
     bl_options = {"PRESET"}
 
     filename_ext = ".json"

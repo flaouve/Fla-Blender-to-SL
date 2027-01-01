@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from fla_blender_to_sl.handoff_instructions import build_ai_instructions_md
 from fla_blender_to_sl.schema import (
     ALL_KEYCARD_PERMISSIONS,
@@ -313,3 +314,61 @@ def test_speaker_block_with_and_without_audio_file():
         "AudioFile": "alarm.ogg",
         "Static": True,
     }
+
+
+def test_ai_instructions_documents_flamapeditorreborn_and_new_block_types():
+    md = build_ai_instructions_md("Scene.json", 1)
+    assert "Fla-SL-CustomObjects" in md
+    assert "FlaMapEditorReborn" in md
+    assert "FlaProjectMER" not in md
+
+    for token in (
+        "`0` (`Empty`)",
+        "`1` (`Primitive`)",
+        "`2` (`Light`)",
+        "`3` (`Pickup`)",
+        "`4` (`Workstation`)",
+        "`5` (`Schematic`)",
+        "`6` (`Teleport`)",
+        "`7` (`Locker`)",
+        "`8` (`Text`)",
+        "`9` (`Interactable`)",
+        "`10` (`Waypoint`)",
+        "`11` (`Door`)",
+        "`12` (`Speaker`)",
+    ):
+        assert token in md
+
+    assert "RequiredPermissions" in md
+    assert "0x7FF" in md
+    assert "-1" in md
+    for ext in (".wav", ".ogg", ".mp3"):
+        assert ext in md
+    assert "Animated: true" in md
+
+
+def test_no_stale_flaprojectmer_references_and_version_040():
+    repo_root = Path(__file__).resolve().parent.parent
+    targets = [
+        repo_root / "README.md",
+        repo_root / "pyproject.toml",
+        *sorted((repo_root / "src").rglob("*.py")),
+        *sorted((repo_root / "blender_addon").rglob("*.py")),
+        *sorted((repo_root / "blender_addon").rglob("*.toml")),
+    ]
+    stale = [
+        str(p.relative_to(repo_root))
+        for p in targets
+        if "FlaProjectMER" in p.read_text(encoding="utf-8")
+    ]
+    assert stale == []
+
+    assert 'version = "0.4.0"' in (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    manifest = (repo_root / "blender_addon/fla_blender_to_sl_addon/blender_manifest.toml").read_text(encoding="utf-8")
+    assert 'version = "0.4.0"' in manifest
+    init_py = (repo_root / "blender_addon/fla_blender_to_sl_addon/__init__.py").read_text(encoding="utf-8")
+    assert '"version": (0, 4, 0)' in init_py
+    operators_py = (repo_root / "blender_addon/fla_blender_to_sl_addon/operators.py").read_text(encoding="utf-8")
+    assert 'bl_label = "Export to FlaMapEditorReborn (.json)"' in operators_py
+    assert "ProjectMER" not in operators_py
+    assert "ProjectMER" not in (repo_root / "README.md").read_text(encoding="utf-8")
