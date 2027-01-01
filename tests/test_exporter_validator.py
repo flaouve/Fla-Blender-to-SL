@@ -2,6 +2,17 @@ import numpy as np
 import trimesh
 from fla_blender_to_sl.exporter import ComplexMode, ExportConfig, export_scene
 from fla_blender_to_sl.ir import MaterialInfo, MeshData, NodeKind, SceneGraph, SceneNode
+from fla_blender_to_sl.schema import (
+    ALL_KEYCARD_PERMISSIONS,
+    BlockType,
+    DoorType,
+    KeycardPermissions,
+    PrimitiveType,
+    Vec3,
+    make_door_block,
+    make_primitive_block,
+    make_speaker_block,
+)
 from fla_blender_to_sl.validator import validate_schematic
 
 
@@ -246,3 +257,245 @@ def test_exporter_decompose_divides_cylinder_height_by_two():
     assert len(cyl_blocks) == 1
     # Blender cylinder height 4.0 -> Unity Cylinder Scale.y = 4.0 / 2.0 = 2.0
     assert np.isclose(cyl_blocks[0]["Scale"]["y"], 2.0, atol=0.05)
+
+
+def _base_block_doc(block_type: int | BlockType, properties: dict | None = None, name: str = "Obj") -> dict:
+    block: dict = {
+        "Name": name,
+        "ObjectId": 1001,
+        "ParentId": 1000,
+        "Position": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "Rotation": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "Scale": {"x": 1.0, "y": 1.0, "z": 1.0},
+        "BlockType": int(block_type),
+    }
+    if properties is not None:
+        block["Properties"] = properties
+    return {"RootObjectId": 1000, "Blocks": [block]}
+
+
+def test_validator_primitive_animated_bool():
+    for val in (True, False):
+        prim = make_primitive_block(
+            name="AnimPrim",
+            object_id=1001,
+            parent_id=1000,
+            position=Vec3(),
+            rotation=Vec3(),
+            scale=Vec3(1.0, 1.0, 1.0),
+            primitive_type=PrimitiveType.CUBE,
+            animated=val,
+        )
+        assert validate_schematic({"RootObjectId": 1000, "Blocks": [prim.to_dict()]}).valid
+
+        doc = _base_primitive_doc(
+            {"PrimitiveType": 3, "Color": "FFFFFFFF", "PrimitiveFlags": 3, "Static": False, "Animated": val}
+        )
+        report = validate_schematic(doc)
+        assert report.valid, f"Expected Animated={val!r} to be valid, got {report.errors}"
+
+    for bad in (1, 0, "true", None):
+        doc = _base_primitive_doc(
+            {"PrimitiveType": 3, "Color": "FFFFFFFF", "PrimitiveFlags": 3, "Static": False, "Animated": bad}
+        )
+        report = validate_schematic(doc)
+        assert not report.valid, f"Expected Animated={bad!r} to fail"
+        assert any("Animated" in e for e in report.errors)
+
+
+def test_validator_door_valid_and_invalid():
+    # Valid across all DoorType 0..17 and helper builder
+    for dtype in range(0, 18):
+        door = make_door_block(
+            name="Door",
+            object_id=1001,
+            parent_id=1000,
+            door_type=DoorType(dtype),
+            is_open=True,
+            is_locked=False,
+            required_permissions=KeycardPermissions.CHECKPOINTS | KeycardPermissions.EXIT_GATES,
+            require_all=False,
+        )
+        doc = {"RootObjectId": 1000, "Blocks": [door.to_dict()]}
+        report = validate_schematic(doc)
+        assert report.valid, f"Expected DoorType={dtype} to be valid, got {report.errors}"
+
+    # Optional fields omitted and max valid permissions
+    min_doc = _base_block_doc(BlockType.DOOR, {"DoorType": 0, "RequiredPermissions": ALL_KEYCARD_PERMISSIONS})
+    assert validate_schematic(min_doc).valid
+
+    # Missing Properties
+    no_props = _base_block_doc(BlockType.DOOR, None)
+    r_no_props = validate_schematic(no_props)
+    assert not r_no_props.valid
+    assert any("Properties" in e for e in r_no_props.errors)
+
+    # Invalid DoorType
+    for bad_dt in (-1, 18, True, False, "0", 1.5, None):
+        props = {"DoorType": bad_dt} if bad_dt is not None else {}
+        r_dt = validate_schematic(_base_block_doc(BlockType.DOOR, props))
+        assert not r_dt.valid, f"Expected DoorType={bad_dt!r} to fail"
+        assert any("DoorType" in e for e in r_dt.errors)
+
+    # Non-bool IsOpen / IsLocked / RequireAll
+    for field_name in ("IsOpen", "IsLocked", "RequireAll"):
+        for bad_bool in (1, 0, "true", None):
+            r_bool = validate_schematic(_base_block_doc(BlockType.DOOR, {"DoorType": 0, field_name: bad_bool}))
+            assert not r_bool.valid, f"Expected {field_name}={bad_bool!r} to fail"
+            assert any(field_name in e for e in r_bool.errors)
+
+    # Invalid RequiredPermissions (-1 Unity Everything, 0x800 undefined bit, bool, str)
+    for bad_perm in (-1, 0x800, True, False, "1", None):
+        r_perm = validate_schematic(_base_block_doc(BlockType.DOOR, {"DoorType": 0, "RequiredPermissions": bad_perm}))
+        assert not r_perm.valid, f"Expected RequiredPermissions={bad_perm!r} to fail"
+        assert any("RequiredPermissions" in e for e in r_perm.errors)
+
+
+def test_validator_speaker_valid_warnings_and_invalid():
+    # Valid via builder with supported extensions
+    for ext in (".wav", ".OGG", ".mp3"):
+        spk = make_speaker_block(
+            name="Alarm",
+            object_id=1001,
+            parent_id=1000,
+            volume=1.0,
+            loop=True,
+            is_spatial=True,
+            min_distance=1.0,
+            max_distance=15.0,
+            audio_file=f"alarm{ext}",
+        )
+        r = validate_schematic({"RootObjectId": 1000, "Blocks": [spk.to_dict()]})
+        assert r.valid, f"Expected {ext} speaker to be valid, got {r.errors}"
+        assert r.warnings == []
+
+    # Valid boundary: Volume=0, MinDistance=0, MaxDistance=0, no AudioFile
+    boundary_doc = _base_block_doc(
+        BlockType.SPEAKER,
+        {"Volume": 0, "Loop": False, "IsSpatial": False, "MinDistance": 0, "MaxDistance": 0},
+    )
+    r_bound = validate_schematic(boundary_doc)
+    assert r_bound.valid, f"Expected boundary speaker to be valid, got {r_bound.errors}"
+    assert r_bound.warnings == []
+
+    # Unsupported audio extension emits warning but remains valid
+    for bad_ext_file in ("alarm.flac", "alarm_no_ext"):
+        warn_doc = _base_block_doc(
+            BlockType.SPEAKER,
+            {
+                "Volume": 1.0,
+                "Loop": True,
+                "IsSpatial": True,
+                "MinDistance": 1.0,
+                "MaxDistance": 10.0,
+                "AudioFile": bad_ext_file,
+            },
+        )
+        r_warn = validate_schematic(warn_doc)
+        assert r_warn.valid
+        assert any("AudioFile" in w for w in r_warn.warnings)
+
+    # Missing Properties
+    r_no_props = validate_schematic(_base_block_doc(BlockType.SPEAKER, None))
+    assert not r_no_props.valid
+    assert any("Properties" in e for e in r_no_props.errors)
+
+    # Missing required keys
+    r_missing = validate_schematic(_base_block_doc(BlockType.SPEAKER, {}))
+    assert not r_missing.valid
+    for key in ("Volume", "Loop", "IsSpatial", "MinDistance", "MaxDistance"):
+        assert any(key in e for e in r_missing.errors)
+
+    # Invalid Volume, MinDistance, MaxDistance < MinDistance, Loop, IsSpatial, AudioFile
+    bad_cases = [
+        ({"Volume": -0.1, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0}, "Volume"),
+        ({"Volume": True, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0}, "Volume"),
+        ({"Volume": 1.0, "Loop": 1, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0}, "Loop"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": "yes", "MinDistance": 1.0, "MaxDistance": 5.0}, "IsSpatial"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": -1, "MaxDistance": 5.0}, "MinDistance"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": True, "MaxDistance": 5.0}, "MinDistance"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 10.0, "MaxDistance": 5.0}, "MaxDistance"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": False}, "MaxDistance"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": ""}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "   "}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": 123}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "sounds/alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "../alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "a\\alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "C:alarm.wav"}, "AudioFile"),
+    ]
+    for props, expected_key in bad_cases:
+        r_bad = validate_schematic(_base_block_doc(BlockType.SPEAKER, props))
+        assert not r_bad.valid, f"Expected {props!r} to fail"
+        assert any(expected_key in e for e in r_bad.errors)
+
+
+def test_validator_waypoint_priority():
+    assert validate_schematic(_base_block_doc(BlockType.WAYPOINT, None)).valid
+    assert validate_schematic(_base_block_doc(BlockType.WAYPOINT, {})).valid
+    for p in (0, 128, 255):
+        assert validate_schematic(_base_block_doc(BlockType.WAYPOINT, {"Priority": p})).valid
+
+    for bad_p in (-1, 256, True, False, 1.5, "10", None):
+        r = validate_schematic(_base_block_doc(BlockType.WAYPOINT, {"Priority": bad_p}))
+        assert not r.valid, f"Expected Priority={bad_p!r} to fail"
+        assert any("Priority" in e for e in r.errors)
+
+
+def test_validator_teleport_properties():
+    assert validate_schematic(_base_block_doc(BlockType.TELEPORT, None)).valid
+    assert validate_schematic(
+        _base_block_doc(BlockType.TELEPORT, {"Cooldown": 0, "Targets": ["dest_1", "dest_2"], "Id": "tp_1"})
+    ).valid
+    assert validate_schematic(_base_block_doc(BlockType.TELEPORT, {"Cooldown": 2.5, "Targets": [], "Id": "a"})).valid
+
+    for bad_cd in (-0.1, True, False, "1"):
+        r = validate_schematic(_base_block_doc(BlockType.TELEPORT, {"Cooldown": bad_cd}))
+        assert not r.valid
+        assert any("Cooldown" in e for e in r.errors)
+
+    for bad_targets in ("dest_1", [""], ["  "], [123], [None], None):
+        r = validate_schematic(_base_block_doc(BlockType.TELEPORT, {"Targets": bad_targets}))
+        assert not r.valid, f"Expected Targets={bad_targets!r} to fail"
+        assert any("Targets" in e for e in r.errors)
+
+    for bad_id in ("", "   ", 123, None):
+        r = validate_schematic(_base_block_doc(BlockType.TELEPORT, {"Id": bad_id}))
+        assert not r.valid, f"Expected Id={bad_id!r} to fail"
+        assert any("Id" in e for e in r.errors)
+
+
+def test_validator_pickup_properties():
+    assert validate_schematic(_base_block_doc(BlockType.PICKUP, None)).valid
+    r_unlocked = validate_schematic(
+        _base_block_doc(BlockType.PICKUP, {"Chance": 0, "Uses": -1, "Locked": False})
+    )
+    assert r_unlocked.valid
+    assert any("Locked" in w for w in r_unlocked.warnings)
+
+    r_locked = validate_schematic(
+        _base_block_doc(BlockType.PICKUP, {"Chance": 100.0, "Uses": 1, "Locked": True})
+    )
+    assert r_locked.valid
+    assert r_locked.warnings == []
+
+    r_default = validate_schematic(
+        _base_block_doc(BlockType.PICKUP, {"Chance": 50.5, "Uses": 5})
+    )
+    assert r_default.valid
+    assert r_default.warnings == []
+
+    for bad_chance in (-0.1, 100.1, True, False, "50", None):
+        r = validate_schematic(_base_block_doc(BlockType.PICKUP, {"Chance": bad_chance}))
+        assert not r.valid, f"Expected Chance={bad_chance!r} to fail"
+        assert any("Chance" in e for e in r.errors)
+
+    for bad_uses in (0, -2, True, False, 1.5, "1", None):
+        r = validate_schematic(_base_block_doc(BlockType.PICKUP, {"Uses": bad_uses}))
+        assert not r.valid, f"Expected Uses={bad_uses!r} to fail"
+        assert any("Uses" in e for e in r.errors)
+
+    for bad_locked in (1, 0, "true", None):
+        r = validate_schematic(_base_block_doc(BlockType.PICKUP, {"Locked": bad_locked}))
+        assert not r.valid, f"Expected Locked={bad_locked!r} to fail"
+        assert any("Locked" in e for e in r.errors)

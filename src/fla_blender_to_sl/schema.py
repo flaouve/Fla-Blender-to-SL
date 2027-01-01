@@ -1,4 +1,4 @@
-"""Exact Fla-SL-CustomObjects / FlaProjectMER JSON schema types and builders."""
+"""Exact Fla-SL-CustomObjects / FlaMapEditorReborn JSON schema types and builders."""
 
 from __future__ import annotations
 
@@ -20,7 +20,59 @@ class BlockType(IntEnum):
     EMPTY = 0
     PRIMITIVE = 1
     LIGHT = 2
+    PICKUP = 3
+    WORKSTATION = 4
+    SCHEMATIC = 5
+    TELEPORT = 6
+    LOCKER = 7
     TEXT = 8
+    INTERACTABLE = 9
+    WAYPOINT = 10
+    DOOR = 11
+    SPEAKER = 12
+
+
+class DoorType(IntEnum):
+    """Fla-SL-CustomObjects DoorType enum values (DoorType.cs)."""
+
+    LCZ = 0
+    HCZ = 1
+    EZ = 2
+    BULKDOOR = 3
+    GATE = 4
+    LCZ_KEYCARD = 5
+    EZ_KEYCARD = 6
+    GATE_KEYCARD = 7
+    CHECKPOINT = 8
+    CHECKPOINT_GATE = 9
+    PRISON = 10
+    SZ_EXTERIOR = 11
+    SZ_EXTERIOR_DOUBLE = 12
+    SZ_INTERIOR = 13
+    GARAGE_YELLOW = 14
+    GARAGE_WHITE = 15
+    GARAGE_WHITE_TALL = 16
+    SCP914 = 17
+
+
+class KeycardPermissions(IntFlag):
+    """Fla-SL-CustomObjects KeycardPermissions bitmask (KeycardPermissions.cs)."""
+
+    NONE = 0
+    CHECKPOINTS = 1
+    EXIT_GATES = 2
+    INTERCOM = 4
+    ALPHA_WARHEAD = 8
+    CONTAINMENT_LEVEL_ONE = 16
+    CONTAINMENT_LEVEL_TWO = 32
+    CONTAINMENT_LEVEL_THREE = 64
+    ARMORY_LEVEL_ONE = 128
+    ARMORY_LEVEL_TWO = 256
+    ARMORY_LEVEL_THREE = 512
+    SCP_OVERRIDE = 1024
+
+
+ALL_KEYCARD_PERMISSIONS = 0x7FF
 
 
 class PrimitiveType(IntEnum):
@@ -125,7 +177,7 @@ class SchematicBlockData:
 
 @dataclass
 class SchematicObjectDataList:
-    """Root container for a Fla-SL-CustomObjects / FlaProjectMER schematic JSON."""
+    """Root container for a Fla-SL-CustomObjects / FlaMapEditorReborn schematic JSON."""
 
     root_object_id: int = 1000
     blocks: list[SchematicBlockData] = field(default_factory=list)
@@ -175,8 +227,17 @@ def make_primitive_block(
     color: str = "FFFFFFFF",
     flags: PrimitiveFlags = PrimitiveFlags.COLLIDABLE | PrimitiveFlags.VISIBLE,
     static: bool = False,
+    animated: bool = False,
 ) -> SchematicBlockData:
     """Create a Primitive block (BlockType.PRIMITIVE)."""
+    props: dict[str, Any] = {
+        "PrimitiveType": int(primitive_type),
+        "Color": color,
+        "PrimitiveFlags": int(flags),
+        "Static": bool(static),
+    }
+    if animated:
+        props["Animated"] = True
     return SchematicBlockData(
         name=name,
         object_id=object_id,
@@ -185,12 +246,7 @@ def make_primitive_block(
         rotation=rotation,
         scale=scale,
         block_type=BlockType.PRIMITIVE,
-        properties={
-            "PrimitiveType": int(primitive_type),
-            "Color": color,
-            "PrimitiveFlags": int(flags),
-            "Static": bool(static),
-        },
+        properties=props,
     )
 
 
@@ -279,4 +335,79 @@ def make_text_block(
             "DisplaySize": resolved_display_size.to_dict(),
             "Static": bool(static),
         },
+    )
+
+
+def make_door_block(
+    *,
+    name: str,
+    object_id: int,
+    parent_id: int,
+    position: Vec3 = Vec3(0.0, 0.0, 0.0),
+    rotation: Vec3 = Vec3(0.0, 0.0, 0.0),
+    scale: Vec3 = Vec3(1.0, 1.0, 1.0),
+    door_type: DoorType = DoorType.LCZ,
+    is_open: bool = False,
+    is_locked: bool = False,
+    required_permissions: KeycardPermissions | int = KeycardPermissions.NONE,
+    require_all: bool = True,
+    static: bool = False,
+) -> SchematicBlockData:
+    """Create a Door block (BlockType.DOOR)."""
+    masked_permissions = int(required_permissions) & ALL_KEYCARD_PERMISSIONS
+    return SchematicBlockData(
+        name=name,
+        object_id=object_id,
+        parent_id=parent_id,
+        position=position,
+        rotation=rotation,
+        scale=scale,
+        block_type=BlockType.DOOR,
+        properties={
+            "DoorType": int(door_type),
+            "IsOpen": bool(is_open),
+            "IsLocked": bool(is_locked),
+            "RequiredPermissions": masked_permissions,
+            "RequireAll": bool(require_all),
+            "Static": bool(static),
+        },
+    )
+
+
+def make_speaker_block(
+    *,
+    name: str,
+    object_id: int,
+    parent_id: int,
+    position: Vec3 = Vec3(0.0, 0.0, 0.0),
+    rotation: Vec3 = Vec3(0.0, 0.0, 0.0),
+    scale: Vec3 = Vec3(1.0, 1.0, 1.0),
+    volume: float = 1.0,
+    loop: bool = True,
+    is_spatial: bool = True,
+    min_distance: float = 1.0,
+    max_distance: float = 15.0,
+    audio_file: str | None = None,
+    static: bool = False,
+) -> SchematicBlockData:
+    """Create a Speaker block (BlockType.SPEAKER)."""
+    props: dict[str, Any] = {
+        "Volume": _clean_float(volume),
+        "Loop": bool(loop),
+        "IsSpatial": bool(is_spatial),
+        "MinDistance": _clean_float(min_distance),
+        "MaxDistance": _clean_float(max_distance),
+        "Static": bool(static),
+    }
+    if isinstance(audio_file, str) and audio_file.strip():
+        props["AudioFile"] = audio_file
+    return SchematicBlockData(
+        name=name,
+        object_id=object_id,
+        parent_id=parent_id,
+        position=position,
+        rotation=rotation,
+        scale=scale,
+        block_type=BlockType.SPEAKER,
+        properties=props,
     )

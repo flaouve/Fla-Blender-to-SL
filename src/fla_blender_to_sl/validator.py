@@ -1,19 +1,28 @@
-"""Audit validator for Fla-SL-CustomObjects / FlaProjectMER schematic JSON."""
+"""Audit validator for Fla-SL-CustomObjects / FlaMapEditorReborn schematic JSON."""
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from fla_blender_to_sl.schema import BlockType, PrimitiveFlags, PrimitiveType
+from fla_blender_to_sl.schema import (
+    ALL_KEYCARD_PERMISSIONS,
+    BlockType,
+    DoorType,
+    PrimitiveFlags,
+    PrimitiveType,
+)
 from fla_blender_to_sl.transforms import MIN_SCALE
 
 _LDR_HEX_RE = re.compile(r"^[0-9A-F]{8}$")
 _HDR_COLON_RE = re.compile(r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?:\d+(?:\.\d+)?:\d+(?:\.\d+)?$")
 _VALID_BLOCK_TYPES = {int(bt) for bt in BlockType}
+_VALID_DOOR_TYPES = {int(dt) for dt in DoorType}
 _VALID_PRIMITIVE_TYPES = {int(pt) for pt in PrimitiveType}
 _VALID_PRIMITIVE_FLAGS_MASK = int(PrimitiveFlags.COLLIDABLE | PrimitiveFlags.VISIBLE)
+_VALID_AUDIO_EXTENSIONS = {".wav", ".ogg", ".mp3"}
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -22,6 +31,130 @@ def _is_strict_int(value: Any) -> bool:
 
 def _is_strict_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_door_properties(idx: int, name: str, props: Any, errors: list[str]) -> None:
+    if not isinstance(props, dict):
+        errors.append(f"Door Block[{idx}] ({name}) missing Properties object.")
+        return
+
+    door_type = props.get("DoorType")
+    if not _is_strict_int(door_type) or door_type not in _VALID_DOOR_TYPES:
+        errors.append(f"Door Block[{idx}] ({name}) has invalid DoorType: {door_type!r}.")
+
+    for key in ("IsOpen", "IsLocked", "RequireAll"):
+        if key in props and not isinstance(props[key], bool):
+            errors.append(f"Door Block[{idx}] ({name}) {key} property must be a boolean, got {props[key]!r}.")
+
+    if "RequiredPermissions" in props:
+        perms = props["RequiredPermissions"]
+        if not _is_strict_int(perms) or perms < 0 or perms > ALL_KEYCARD_PERMISSIONS:
+            errors.append(f"Door Block[{idx}] ({name}) has invalid RequiredPermissions: {perms!r}.")
+
+
+def _validate_speaker_properties(
+    idx: int, name: str, props: Any, errors: list[str], warnings: list[str]
+) -> None:
+    if not isinstance(props, dict):
+        errors.append(f"Speaker Block[{idx}] ({name}) missing Properties object.")
+        return
+
+    volume = props.get("Volume")
+    if not _is_strict_number(volume) or not (float(volume) >= 0.0):
+        errors.append(f"Speaker Block[{idx}] ({name}) Volume must be a non-negative number, got {volume!r}.")
+
+    for key in ("Loop", "IsSpatial"):
+        if not isinstance(props.get(key), bool):
+            errors.append(f"Speaker Block[{idx}] ({name}) {key} property must be a boolean, got {props.get(key)!r}.")
+
+    min_dist = props.get("MinDistance")
+    min_dist_valid = _is_strict_number(min_dist) and float(min_dist) >= 0.0
+    if not min_dist_valid:
+        errors.append(
+            f"Speaker Block[{idx}] ({name}) MinDistance must be a non-negative number, got {min_dist!r}."
+        )
+
+    max_dist = props.get("MaxDistance")
+    if not _is_strict_number(max_dist):
+        errors.append(f"Speaker Block[{idx}] ({name}) MaxDistance must be a number, got {max_dist!r}.")
+    elif _is_strict_number(min_dist) and not (float(max_dist) >= float(min_dist)):
+        errors.append(
+            f"Speaker Block[{idx}] ({name}) MaxDistance ({max_dist}) must be >= MinDistance ({min_dist})."
+        )
+    elif not _is_strict_number(min_dist) and not (float(max_dist) >= 0.0):
+        errors.append(f"Speaker Block[{idx}] ({name}) MaxDistance must be non-negative, got {max_dist!r}.")
+
+    if "AudioFile" in props:
+        audio_file = props["AudioFile"]
+        if not isinstance(audio_file, str) or not audio_file.strip():
+            errors.append(f"Speaker Block[{idx}] ({name}) AudioFile must be a non-empty string.")
+        elif any(bad in audio_file for bad in ("/", "\\", ":", "..")):
+            errors.append(
+                f"Speaker Block[{idx}] ({name}) AudioFile {audio_file!r} must be a bare filename "
+                "without '/', '\\', ':', or '..'."
+            )
+        else:
+            ext = os.path.splitext(audio_file.strip())[1].lower()
+            if ext not in _VALID_AUDIO_EXTENSIONS:
+                warnings.append(
+                    f"Speaker Block[{idx}] ({name}) AudioFile {audio_file!r} has unsupported extension {ext!r}; "
+                    "expected .wav, .ogg, or .mp3."
+                )
+
+
+def _validate_waypoint_properties(idx: int, name: str, props: Any, errors: list[str]) -> None:
+    if not isinstance(props, dict):
+        return
+    if "Priority" in props:
+        priority = props["Priority"]
+        if not _is_strict_int(priority) or priority < 0 or priority > 255:
+            errors.append(
+                f"Waypoint Block[{idx}] ({name}) Priority must be an integer in 0..255, got {priority!r}."
+            )
+
+
+def _validate_teleport_properties(idx: int, name: str, props: Any, errors: list[str]) -> None:
+    if not isinstance(props, dict):
+        return
+    if "Cooldown" in props:
+        cooldown = props["Cooldown"]
+        if not _is_strict_number(cooldown) or not (float(cooldown) >= 0.0):
+            errors.append(
+                f"Teleport Block[{idx}] ({name}) Cooldown must be a non-negative number, got {cooldown!r}."
+            )
+    if "Targets" in props:
+        targets = props["Targets"]
+        if not isinstance(targets, list) or any(not isinstance(t, str) or not t.strip() for t in targets):
+            errors.append(f"Teleport Block[{idx}] ({name}) Targets must be a list of non-empty strings.")
+    if "Id" in props:
+        tid = props["Id"]
+        if not isinstance(tid, str) or not tid.strip():
+            errors.append(f"Teleport Block[{idx}] ({name}) Id must be a non-empty string.")
+
+
+def _validate_pickup_properties(
+    idx: int, name: str, props: Any, errors: list[str], warnings: list[str]
+) -> None:
+    if not isinstance(props, dict):
+        return
+    if "Chance" in props:
+        chance = props["Chance"]
+        if not _is_strict_number(chance) or not (0.0 <= float(chance) <= 100.0):
+            errors.append(f"Pickup Block[{idx}] ({name}) Chance must be a number in 0..100, got {chance!r}.")
+    if "Uses" in props:
+        uses = props["Uses"]
+        if not _is_strict_int(uses) or (uses != -1 and uses < 1):
+            errors.append(f"Pickup Block[{idx}] ({name}) Uses must be -1 or >= 1, got {uses!r}.")
+    if "Locked" in props:
+        locked = props["Locked"]
+        if not isinstance(locked, bool):
+            errors.append(f"Pickup Block[{idx}] ({name}) Locked property must be a boolean, got {locked!r}.")
+        elif locked is False:
+            warnings.append(
+                f"Pickup Block[{idx}] ({name}) sets Locked=false, but upstream FlaMapEditorReborn / "
+                'Fla-SL-CustomObjects checks ContainsKey("Locked") and treats "Locked": false as locked; '
+                "omit the Locked key instead."
+            )
 
 
 @dataclass
@@ -124,6 +257,10 @@ def validate_schematic(data: dict[str, Any], max_primitives: int = 2000) -> Vali
                         errors.append(
                             f"Primitive Block[{idx}] ({block.get('Name', '?')}) has invalid PrimitiveFlags: {flags!r}."
                         )
+                if "Animated" in props and not isinstance(props["Animated"], bool):
+                    errors.append(
+                        f"Primitive Block[{idx}] ({block.get('Name', '?')}) Animated property must be a boolean, got {props['Animated']!r}."
+                    )
         if _is_strict_int(block_type) and block_type == int(BlockType.LIGHT):
             required_light_keys = ("LightType", "Color", "Intensity", "Range", "Shape", "SpotAngle", "InnerSpotAngle", "ShadowStrength", "ShadowType")
             missing = [k for k in required_light_keys if not isinstance(props, dict) or k not in props]
@@ -148,6 +285,18 @@ def validate_schematic(data: dict[str, Any], max_primitives: int = 2000) -> Vali
                             errors.append(
                                 f"Text Block[{idx}] ({block.get('Name', '?')}) DisplaySize.{axis} is missing or non-numeric."
                             )
+        if _is_strict_int(block_type):
+            block_name = block.get("Name", "?")
+            if block_type == int(BlockType.DOOR):
+                _validate_door_properties(idx, block_name, props, errors)
+            elif block_type == int(BlockType.SPEAKER):
+                _validate_speaker_properties(idx, block_name, props, errors, warnings)
+            elif block_type == int(BlockType.WAYPOINT):
+                _validate_waypoint_properties(idx, block_name, props, errors)
+            elif block_type == int(BlockType.TELEPORT):
+                _validate_teleport_properties(idx, block_name, props, errors)
+            elif block_type == int(BlockType.PICKUP):
+                _validate_pickup_properties(idx, block_name, props, errors, warnings)
 
     valid_parents = seen_ids | ({root_id} if isinstance(root_id, int) and not isinstance(root_id, bool) else set())
     for idx, block in enumerate(blocks):
