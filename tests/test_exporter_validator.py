@@ -363,7 +363,7 @@ def test_validator_speaker_valid_warnings_and_invalid():
             is_spatial=True,
             min_distance=1.0,
             max_distance=15.0,
-            audio_file=f"sounds/alarm{ext}",
+            audio_file=f"alarm{ext}",
         )
         r = validate_schematic({"RootObjectId": 1000, "Blocks": [spk.to_dict()]})
         assert r.valid, f"Expected {ext} speaker to be valid, got {r.errors}"
@@ -419,6 +419,10 @@ def test_validator_speaker_valid_warnings_and_invalid():
         ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": ""}, "AudioFile"),
         ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "   "}, "AudioFile"),
         ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": 123}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "sounds/alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "../alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "a\\alarm.wav"}, "AudioFile"),
+        ({"Volume": 1.0, "Loop": True, "IsSpatial": True, "MinDistance": 1.0, "MaxDistance": 5.0, "AudioFile": "C:alarm.wav"}, "AudioFile"),
     ]
     for props, expected_key in bad_cases:
         r_bad = validate_schematic(_base_block_doc(BlockType.SPEAKER, props))
@@ -463,15 +467,23 @@ def test_validator_teleport_properties():
 
 def test_validator_pickup_properties():
     assert validate_schematic(_base_block_doc(BlockType.PICKUP, None)).valid
-    assert validate_schematic(
+    r_unlocked = validate_schematic(
         _base_block_doc(BlockType.PICKUP, {"Chance": 0, "Uses": -1, "Locked": False})
-    ).valid
-    assert validate_schematic(
+    )
+    assert r_unlocked.valid
+    assert any("Locked" in w for w in r_unlocked.warnings)
+
+    r_locked = validate_schematic(
         _base_block_doc(BlockType.PICKUP, {"Chance": 100.0, "Uses": 1, "Locked": True})
-    ).valid
-    assert validate_schematic(
+    )
+    assert r_locked.valid
+    assert r_locked.warnings == []
+
+    r_default = validate_schematic(
         _base_block_doc(BlockType.PICKUP, {"Chance": 50.5, "Uses": 5})
-    ).valid
+    )
+    assert r_default.valid
+    assert r_default.warnings == []
 
     for bad_chance in (-0.1, 100.1, True, False, "50", None):
         r = validate_schematic(_base_block_doc(BlockType.PICKUP, {"Chance": bad_chance}))

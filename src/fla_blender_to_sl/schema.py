@@ -399,7 +399,7 @@ def make_speaker_block(
         "MaxDistance": _clean_float(max_distance),
         "Static": bool(static),
     }
-    if isinstance(audio_file, str) and audio_file:
+    if isinstance(audio_file, str) and audio_file.strip():
         props["AudioFile"] = audio_file
     return SchematicBlockData(
         name=name,

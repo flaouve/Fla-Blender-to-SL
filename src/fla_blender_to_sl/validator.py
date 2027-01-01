@@ -88,6 +88,11 @@ def _validate_speaker_properties(
         audio_file = props["AudioFile"]
         if not isinstance(audio_file, str) or not audio_file.strip():
             errors.append(f"Speaker Block[{idx}] ({name}) AudioFile must be a non-empty string.")
+        elif any(bad in audio_file for bad in ("/", "\\", ":", "..")):
+            errors.append(
+                f"Speaker Block[{idx}] ({name}) AudioFile {audio_file!r} must be a bare filename "
+                "without '/', '\\', ':', or '..'."
+            )
         else:
             ext = os.path.splitext(audio_file.strip())[1].lower()
             if ext not in _VALID_AUDIO_EXTENSIONS:
@@ -127,7 +132,9 @@ def _validate_teleport_properties(idx: int, name: str, props: Any, errors: list[
             errors.append(f"Teleport Block[{idx}] ({name}) Id must be a non-empty string.")
 
 
-def _validate_pickup_properties(idx: int, name: str, props: Any, errors: list[str]) -> None:
+def _validate_pickup_properties(
+    idx: int, name: str, props: Any, errors: list[str], warnings: list[str]
+) -> None:
     if not isinstance(props, dict):
         return
     if "Chance" in props:
@@ -138,8 +145,16 @@ def _validate_pickup_properties(idx: int, name: str, props: Any, errors: list[st
         uses = props["Uses"]
         if not _is_strict_int(uses) or (uses != -1 and uses < 1):
             errors.append(f"Pickup Block[{idx}] ({name}) Uses must be -1 or >= 1, got {uses!r}.")
-    if "Locked" in props and not isinstance(props["Locked"], bool):
-        errors.append(f"Pickup Block[{idx}] ({name}) Locked property must be a boolean, got {props['Locked']!r}.")
+    if "Locked" in props:
+        locked = props["Locked"]
+        if not isinstance(locked, bool):
+            errors.append(f"Pickup Block[{idx}] ({name}) Locked property must be a boolean, got {locked!r}.")
+        elif locked is False:
+            warnings.append(
+                f"Pickup Block[{idx}] ({name}) sets Locked=false, but upstream FlaMapEditorReborn / "
+                'Fla-SL-CustomObjects checks ContainsKey("Locked") and treats "Locked": false as locked; '
+                "omit the Locked key instead."
+            )
 
 
 @dataclass
@@ -281,7 +296,7 @@ def validate_schematic(data: dict[str, Any], max_primitives: int = 2000) -> Vali
             elif block_type == int(BlockType.TELEPORT):
                 _validate_teleport_properties(idx, block_name, props, errors)
             elif block_type == int(BlockType.PICKUP):
-                _validate_pickup_properties(idx, block_name, props, errors)
+                _validate_pickup_properties(idx, block_name, props, errors, warnings)
 
     valid_parents = seen_ids | ({root_id} if isinstance(root_id, int) and not isinstance(root_id, bool) else set())
     for idx, block in enumerate(blocks):

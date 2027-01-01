@@ -290,6 +290,14 @@ def test_speaker_block_with_and_without_audio_file():
     )
     assert "AudioFile" not in empty_audio_speaker.to_dict()["Properties"]
 
+    whitespace_audio_speaker = make_speaker_block(
+        name="Speaker_WhitespaceAudio",
+        object_id=1010,
+        parent_id=1000,
+        audio_file="   ",
+    )
+    assert "AudioFile" not in whitespace_audio_speaker.to_dict()["Properties"]
+
     custom_speaker = make_speaker_block(
         name="Speaker_Alarm",
         object_id=1009,
